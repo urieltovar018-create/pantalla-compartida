@@ -31,12 +31,13 @@ small{color:var(--mu)}
 <body>
 <main>
 <h1>Pantalla compartida</h1>
-<p class="s">Compartí tu pantalla y dejá que otros la vean entrando con un código de acceso.</p>
+<p class="s" id="sub">Ingresá el código que te dieron para ver una pantalla en vivo.</p>
 
 <div class="g" id="menu">
-  <div class="c">
+  <div class="c hide" id="hostCard">
     <h2>Compartir mi pantalla</h2>
-    <p>Se genera un código. Pasáselo a quienes quieras que miren.</p>
+    <p>Escribí tu clave. Se genera un código que le pasás a quienes quieras que miren.</p>
+    <input id="iClave" type="password" placeholder="Clave" autocomplete="off" style="letter-spacing:normal;text-transform:none;font-size:1rem">
     <button id="bHost">Empezar a compartir</button>
   </div>
   <div class="c">
@@ -64,6 +65,10 @@ small{color:var(--mu)}
   var ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] };
   var ws = null, stream = null, pcs = {}, vpc = null, role = null, intentional = false;
 
+  if (location.hash === '#compartir') {
+    $('hostCard').classList.remove('hide');
+    $('sub').textContent = 'Compartí tu pantalla (necesitás la clave) o mirá la de otra persona con un código.';
+  }
   function st(t, c) { var e = $('st'); e.textContent = t; e.className = c || ''; }
   function connect(first) {
     return new Promise(function (ok, fail) {
@@ -102,7 +107,7 @@ small{color:var(--mu)}
     } else if (m.type === 'gone') {
       if (pcs[m.id]) { pcs[m.id].close(); delete pcs[m.id]; count(); }
     } else if (m.type === 'error') {
-      st(m.msg === 'full' ? 'La sala está llena.' : 'No hay nadie transmitiendo con ese código.', 'e');
+      st(m.msg === 'full' ? 'La sala está llena.' : m.msg === 'clave' ? 'Clave incorrecta.' : 'No hay nadie transmitiendo con ese código.', 'e');
       reset(true);
     } else if (m.type === 'joined') {
       startViewer();
@@ -133,6 +138,7 @@ small{color:var(--mu)}
     }
   }
   $('bHost').onclick = async function () {
+    if (!$('iClave').value) { st('Escribí la clave primero.', 'e'); return; }
     try {
       stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
     } catch (e) {
@@ -140,7 +146,7 @@ small{color:var(--mu)}
     }
     try {
       role = 'host';
-      await connect(function () { tx({ type: 'host' }); });
+      await connect(function () { tx({ type: 'host', clave: $('iClave').value }); });
     } catch (e) { role = null; st(e.message, 'e'); stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; return; }
     $('menu').classList.add('hide'); $('hostBox').classList.remove('hide');
     stream.getVideoTracks()[0].onended = function () { reset(); st('Dejaste de compartir.'); };

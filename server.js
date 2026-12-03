@@ -7,6 +7,7 @@ const { WebSocketServer } = require('ws');
 
 const PORT = process.env.PORT || 3000;
 const MAX_VIEWERS = 20;
+const CLAVE = process.env.CLAVE || ''; // clave para poder compartir (se configura en Render)
 const rooms = new Map(); // código -> { host, viewers: Map(id -> ws) }
 let counter = 0;
 
@@ -50,6 +51,10 @@ wss.on('connection', ws => {
     let m;
     try { m = JSON.parse(raw); } catch { return; }
     if (m.type === 'host' && !ws.room) {
+      if (!CLAVE || m.clave !== CLAVE) {
+        setTimeout(() => send(ws, { type: 'error', msg: 'clave' }), 1000);
+        return;
+      }
       const code = newCode();
       rooms.set(code, { host: ws, viewers: new Map() });
       ws.room = code; ws.role = 'host';
