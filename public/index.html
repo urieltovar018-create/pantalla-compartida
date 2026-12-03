@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pantalla compartida</title>
+<style>
+:root{--bg:#f6f7fb;--card:#fff;--tx:#14161f;--mu:#6a6f80;--ac:#4f46e5;--ac2:#fff;--bd:#e3e5ee;--ok:#16a34a;--er:#dc2626}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1117;--card:#181b25;--tx:#eef0f6;--mu:#9aa0b4;--ac:#818cf8;--ac2:#0f1117;--bd:#2a2e3d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:860px;margin:0 auto;padding:24px 16px}
+h1{font-size:1.6rem;margin:0 0 4px}
+.s{color:var(--mu);margin:0 0 20px}
+.g{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+.c{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:20px}
+.c h2{font-size:1.05rem;margin:0 0 6px}
+.c p{color:var(--mu);margin:0 0 14px;font-size:.92rem}
+button{background:var(--ac);color:var(--ac2);border:0;border-radius:10px;padding:11px 16px;font:inherit;font-weight:600;cursor:pointer}
+button.o{background:transparent;color:var(--tx);border:1px solid var(--bd)}
+input{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--bd);background:var(--bg);color:var(--tx);font:inherit;font-size:1.2rem;letter-spacing:.2em;text-transform:uppercase;text-align:center;margin-bottom:10px}
+.code{font-size:2.4rem;font-weight:800;letter-spacing:.25em;text-align:center;margin:6px 0;color:var(--ac)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:center;margin-top:8px}
+#st{margin:16px 0;min-height:1.4em;color:var(--mu);text-align:center}
+#st.e{color:var(--er)}#st.k{color:var(--ok)}
+video{width:100%;max-height:70vh;background:#000;border-radius:12px;display:none;margin-top:8px}
+.hide{display:none}
+small{color:var(--mu)}
+</style>
+</head>
+<body>
+<main>
+<h1>Pantalla compartida</h1>
+<p class="s">Compartí tu pantalla y dejá que otros la vean entrando con un código de acceso.</p>
+
+<div class="g" id="menu">
+  <div class="c">
+    <h2>Compartir mi pantalla</h2>
+    <p>Se genera un código. Pasáselo a quienes quieras que miren.</p>
+    <button id="bHost">Empezar a compartir</button>
+  </div>
+  <div class="c">
+    <h2>Ver una pantalla</h2>
+    <p>Ingresá el código que te dieron.</p>
+    <input id="iCode" maxlength="6" placeholder="CÓDIGO" autocomplete="off">
+    <button id="bJoin">Entrar</button>
+  </div>
+</div>
+
+<div id="hostBox" class="c hide">
+  <p style="margin:0;color:var(--mu)">Código de acceso</p>
+  <div class="code" id="codeTxt">------</div>
+  <div class="row"><button class="o" id="bCopy">Copiar código</button><button id="bStop">← Dejar de compartir y volver</button></div>
+  <div class="row"><small id="cnt">0 espectadores</small></div>
+</div>
+
+<div id="viewBox" class="row hide"><button class="o" id="bBack">← Volver</button><button class="o" id="bFs">Pantalla completa</button></div>
+<div id="st"></div>
+<video id="v" autoplay playsinline controls></video>
+</main>
+<script>
+(function () {
+  var $ = function (i) { return document.getElementById(i); };
+  var ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] };
+  var ws = null, stream = null, pcs = {}, vpc = null, role = null, intentional = false;
+
+  function st(t, c) { var e = $('st'); e.textContent = t; e.className = c || ''; }
+  function connect(first) {
+    return new Promise(function (ok, fail) {
+      ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+      ws.onopen = function () { first(); ok(); };
+      ws.onerror = function () { fail(new Error('No se pudo conectar con el servidor.')); };
+      ws.onmessage = function (e) { var m; try { m = JSON.parse(e.data); } catch (x) { return; } onMsg(m); };
+      ws.onclose = function () { if (!intentional && role) { st('Se perdió la conexión con el servidor.', 'e'); reset(true); } };
+    });
+  }
+  function tx(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+  function relay(to, data) { tx({ type: 'relay', to: to, data: data }); }
+
+  function reset(keepMsg) {
+    intentional = true;
+    Object.keys(pcs).forEach(function (k) { pcs[k].close(); }); pcs = {};
+    if (vpc) { vpc.close(); vpc = null; }
+    if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
+    if (ws) { try { ws.close(); } catch (x) {} ws = null; }
+    var v = $('v'); v.srcObject = null; v.style.display = 'none';
+    $('hostBox').classList.add('hide'); $('viewBox').classList.add('hide'); $('menu').classList.remove('hide');
+    role = null; intentional = false;
+    if (!keepMsg) st('');
+  }
+  function count() {
+    var n = Object.keys(pcs).filter(function (k) { return pcs[k].connectionState === 'connected'; }).length;
+    $('cnt').textContent = n + (n === 1 ? ' espectador' : ' espectadores');
+  }
+
+  function onMsg(m) {
+    if (m.type === 'hosting') {
+      $('codeTxt').textContent = m.code.toUpperCase();
+      st('Compartiendo. Esperando espectadores…', 'k');
+    } else if (m.type === 'viewer' && role === 'host') {
+      newViewer(m.id);
+    } else if (m.type === 'gone') {
+      if (pcs[m.id]) { pcs[m.id].close(); delete pcs[m.id]; count(); }
+    } else if (m.type === 'error') {
+      st(m.msg === 'full' ? 'La sala está llena.' : 'No hay nadie transmitiendo con ese código.', 'e');
+      reset(true);
+    } else if (m.type === 'joined') {
+      startViewer();
+    } else if (m.type === 'bye') {
+      reset(true); st('La transmisión terminó.');
+    } else if (m.type === 'relay') {
+      var d = m.data || {};
+      if (role === 'host') hostSignal(m.from, d); else viewerSignal(d);
+    }
+  }
+
+  /* ---------- ANFITRIÓN ---------- */
+  async function newViewer(id) {
+    var pc = new RTCPeerConnection(ICE); pcs[id] = pc; pc._q = [];
+    stream.getTracks().forEach(function (t) { pc.addTrack(t, stream); });
+    pc.onicecandidate = function (e) { if (e.candidate) relay(id, { t: 'ice', c: e.candidate }); };
+    pc.onconnectionstatechange = count;
+    var off = await pc.createOffer(); await pc.setLocalDescription(off);
+    relay(id, { t: 'offer', sdp: pc.localDescription.sdp });
+  }
+  async function hostSignal(from, d) {
+    var pc = pcs[from]; if (!pc) return;
+    if (d.t === 'answer') {
+      await pc.setRemoteDescription({ type: 'answer', sdp: d.sdp });
+      pc._q.forEach(function (c) { pc.addIceCandidate(c).catch(function () {}); }); pc._q = [];
+    } else if (d.t === 'ice') {
+      if (pc.remoteDescription) pc.addIceCandidate(d.c).catch(function () {}); else pc._q.push(d.c);
+    }
+  }
+  $('bHost').onclick = async function () {
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+    } catch (e) {
+      st('No se pudo capturar la pantalla: ' + (e && e.name ? e.name : 'error') + '. Usá Chrome o Edge en una computadora.', 'e'); return;
+    }
+    try {
+      role = 'host';
+      await connect(function () { tx({ type: 'host' }); });
+    } catch (e) { role = null; st(e.message, 'e'); stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; return; }
+    $('menu').classList.add('hide'); $('hostBox').classList.remove('hide');
+    stream.getVideoTracks()[0].onended = function () { reset(); st('Dejaste de compartir.'); };
+  };
+  $('bStop').onclick = function () { reset(); st('Dejaste de compartir.'); };
+  $('bCopy').onclick = function () {
+    var t = $('codeTxt').textContent;
+    (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(
+      function () { st('Código copiado.', 'k'); }, function () { st('Copialo a mano: ' + t); });
+  };
+
+  /* ---------- ESPECTADOR ---------- */
+  var vq = [];
+  function startViewer() {
+    vq = [];
+    vpc = new RTCPeerConnection(ICE);
+    vpc.onicecandidate = function (e) { if (e.candidate) relay(null, { t: 'ice', c: e.candidate }); };
+    vpc.ontrack = function (e) {
+      var v = $('v'); v.srcObject = e.streams[0]; v.style.display = 'block'; v.play().catch(function () {});
+      st('Viendo la pantalla en vivo.', 'k');
+    };
+    vpc.onconnectionstatechange = function () { if (vpc && vpc.connectionState === 'failed') st('Se perdió la conexión. Volvé e intentá de nuevo.', 'e'); };
+  }
+  async function viewerSignal(d) {
+    if (!vpc) return;
+    if (d.t === 'offer') {
+      await vpc.setRemoteDescription({ type: 'offer', sdp: d.sdp });
+      vq.forEach(function (c) { vpc.addIceCandidate(c).catch(function () {}); }); vq = [];
+      var a = await vpc.createAnswer(); await vpc.setLocalDescription(a);
+      relay(null, { t: 'answer', sdp: vpc.localDescription.sdp });
+    } else if (d.t === 'ice') {
+      if (vpc.remoteDescription) vpc.addIceCandidate(d.c).catch(function () {}); else vq.push(d.c);
+    }
+  }
+  $('bJoin').onclick = async function () {
+    var code = $('iCode').value.trim().toLowerCase();
+    if (!/^[a-z0-9]{6}$/.test(code)) { st('El código tiene 6 caracteres.', 'e'); return; }
+    try {
+      role = 'viewer';
+      await connect(function () { tx({ type: 'join', code: code }); });
+    } catch (e) { role = null; st(e.message, 'e'); return; }
+    $('menu').classList.add('hide'); $('viewBox').classList.remove('hide'); st('Conectando con la pantalla…');
+  };
+  $('iCode').onkeydown = function (e) { if (e.key === 'Enter') $('bJoin').click(); };
+  $('bBack').onclick = function () { reset(); };
+  $('bFs').onclick = function () { var v = $('v'), f = v.requestFullscreen || v.webkitRequestFullscreen; if (f) f.call(v); };
+})();
+</script>
+</body>
+</html>
